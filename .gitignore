@@ -1,0 +1,24 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# IDE / tool files
+.playwright-cli/
+.python-version
+
+# Session / cache data
+rh_session.json
+scraped_data.json
+
+# OS files
+.DS_Store
+
+# Chrome data (accidentally tracked)
+~/

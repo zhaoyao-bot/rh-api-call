@@ -1,16 +1,15 @@
 """RunningHub API SDK - 模型 API 调用封装"""
 
 import os
-import json
 import time
+
 import requests
-from typing import Optional, List, Dict, Any, Union
 from dataclasses import dataclass, field
 from enum import Enum
 from dotenv import load_dotenv
 
 # 加载 .env 文件
-load_dotenv()
+_ = load_dotenv()
 
 
 class TaskStatus(Enum):
@@ -28,8 +27,12 @@ class ModelConfig:
     endpoint: str                       # API 端点路径，如 /rhart-image-v1/text-to-image
     category: str                       # 类别：image, video, audio, 3d
     operation: str                      # 操作类型：text-to-image, image-to-image, etc.
-    required_params: List[str] = field(default_factory=list)  # 必填参数
-    optional_params: Dict[str, Any] = field(default_factory=dict)  # 可选参数及默认值
+    required_params: list[str] = field(default_factory=list)  # 必填参数
+    optional_params: dict[str, str | list[str]] = field(default_factory=dict)  # 可选参数及默认值
+
+
+# API 响应的 JSON 数据结构
+type ApiResponse = dict[str, object]
 
 
 @dataclass
@@ -37,41 +40,41 @@ class TaskResult:
     """任务结果"""
     task_id: str
     status: TaskStatus
-    results: Optional[List[Dict]] = None
+    results: list[dict[str, object]] | None = None
     error_code: str = ""
     error_message: str = ""
-    usage: Optional[Dict] = None
+    usage: dict[str, object] | None = None
 
     @property
     def is_success(self) -> bool:
         return self.status == TaskStatus.SUCCESS
 
     @property
-    def output_urls(self) -> List[str]:
+    def output_urls(self) -> list[str]:
         """获取所有输出文件的 URL"""
         if not self.results:
             return []
-        return [r.get('url', '') for r in self.results if r.get('url')]
+        return [str(r.get('url', '')) for r in self.results if r.get('url')]
 
 
 class RunningHubAPI:
     """RunningHub API 客户端"""
 
-    BASE_URL = "https://www.runninghub.ai/openapi/v2"
-    UPLOAD_URL = "https://www.runninghub.cn/openapi/v2/media/upload/binary"
+    BASE_URL: str = "https://www.runninghub.ai/openapi/v2"
+    UPLOAD_URL: str = "https://www.runninghub.cn/openapi/v2/media/upload/binary"
 
-    def __init__(self, api_key: Optional[str] = None):
+    def __init__(self, api_key: str | None = None):
         """
         初始化 API 客户端
 
         Args:
             api_key: API Key，如果为 None 则从环境变量 RUNNINGHUB_API_KEY 读取
         """
-        self.api_key = api_key or os.getenv("RUNNINGHUB_API_KEY")
+        self.api_key: str | None = api_key or os.getenv("RUNNINGHUB_API_KEY")
         if not self.api_key:
             raise ValueError("API Key 未设置，请通过参数传入或设置 RUNNINGHUB_API_KEY 环境变量")
 
-        self.session = requests.Session()
+        self.session: requests.Session = requests.Session()
         self.session.headers.update({
             "Content-Type": "application/json",
             "Authorization": f"Bearer {self.api_key}"
@@ -82,12 +85,12 @@ class RunningHubAPI:
     # ============================================================
 
     # 支持的图片比例
-    ASPECT_RATIOS = ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "5:4", "4:5", "21:9"]
+    ASPECT_RATIOS: list[str] = ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "5:4", "4:5", "21:9"]
 
     # 支持的分辨率
-    RESOLUTIONS = ["1k", "2k", "4k", "8k"]
+    RESOLUTIONS: list[str] = ["1k", "2k", "4k", "8k"]
 
-    MODEL_CONFIGS: Dict[str, ModelConfig] = {
+    MODEL_CONFIGS: dict[str, ModelConfig] = {
 
         # ==================== 全能图片 V1 系列 ====================
         "rhart-image-v1-t2i-cheap": ModelConfig(
@@ -331,7 +334,7 @@ class RunningHubAPI:
     # ============================================================
     # 价格表（供查询参考）
     # ============================================================
-    MODEL_PRICES: Dict[str, str] = {
+    MODEL_PRICES: dict[str, str] = {
         "rhart-image-v1-t2i-cheap": "¥0.05/次",
         "rhart-image-v1-i2i-cheap": "¥0.05/次",
         "rhart-image-v1-t2i-stable": "¥0.2/次",
@@ -353,8 +356,8 @@ class RunningHubAPI:
     # 通用操作方法
     # ============================================================
 
-    def _submit_task(self, endpoint: str, params: Dict[str, Any],
-                     webhook_url: Optional[str] = None) -> str:
+    def _submit_task(self, endpoint: str, params: dict[str, object],
+                     webhook_url: str | None = None) -> str:
         """
         提交任务
 
@@ -375,11 +378,12 @@ class RunningHubAPI:
         response = self.session.post(url, json=data)
         response.raise_for_status()
 
-        result = response.json()
+        result: ApiResponse = response.json()
         if result.get("errorCode") or result.get("errorMessage"):
             raise RuntimeError(f"API Error: {result.get('errorCode')} - {result.get('errorMessage')}")
 
-        return result["taskId"]
+        task_id = result["taskId"]
+        return str(task_id)
 
     def query_task(self, task_id: str) -> TaskResult:
         """
@@ -395,14 +399,16 @@ class RunningHubAPI:
         response = self.session.post(url, json={"taskId": task_id})
         response.raise_for_status()
 
-        result = response.json()
+        result: ApiResponse = response.json()
+        results_val = result.get("results")
+        usage_val = result.get("usage")
         return TaskResult(
-            task_id=result.get("taskId", task_id),
-            status=TaskStatus(result.get("status", "UNKNOWN")),
-            results=result.get("results"),
-            error_code=result.get("errorCode", ""),
-            error_message=result.get("errorMessage", ""),
-            usage=result.get("usage")
+            task_id=str(result.get("taskId", task_id)),
+            status=TaskStatus(str(result.get("status", "UNKNOWN"))),
+            results=results_val if isinstance(results_val, list) else None,  # type: ignore[arg-type]
+            error_code=str(result.get("errorCode", "")),
+            error_message=str(result.get("errorMessage", "")),
+            usage=usage_val if isinstance(usage_val, dict) else None
         )
 
     def wait_for_completion(self, task_id: str, interval: float = 2.0,
@@ -448,11 +454,14 @@ class RunningHubAPI:
             )
         response.raise_for_status()
 
-        result = response.json()
+        result: ApiResponse = response.json()
         if result.get("code") != 0:
             raise RuntimeError(f"Upload Error: {result.get('message')}")
 
-        return result["data"]["download_url"]
+        data_val = result["data"]
+        if isinstance(data_val, dict):
+            return str(data_val.get("download_url", ""))
+        raise RuntimeError("Upload Error: invalid response data")
 
     def image_to_base64(self, image_path: str) -> str:
         """将图片转换为 Base64 Data URI"""
@@ -468,7 +477,7 @@ class RunningHubAPI:
 
     def text_to_image(self, model_key: str, prompt: str,
                      aspect_ratio: str = "1:1", resolution: str = "1k",
-                     webhook_url: Optional[str] = None, **kwargs) -> str:
+                     webhook_url: str | None = None, **kwargs: object) -> str:
         """
         文生图
 
@@ -487,7 +496,7 @@ class RunningHubAPI:
         if not config:
             raise ValueError(f"未知的模型: {model_key}")
 
-        params = {
+        params: dict[str, object] = {
             "prompt": prompt,
             "aspectRatio": aspect_ratio,
             "resolution": resolution,
@@ -495,9 +504,9 @@ class RunningHubAPI:
         }
         return self._submit_task(config.endpoint, params, webhook_url)
 
-    def image_to_image(self, model_key: str, image_urls: Union[List[str], str],
+    def image_to_image(self, model_key: str, image_urls: list[str] | str,
                       prompt: str = "", aspect_ratio: str = "1:1",
-                      webhook_url: Optional[str] = None, **kwargs) -> str:
+                      webhook_url: str | None = None, **kwargs: object) -> str:
         """
         图生图
 
@@ -519,7 +528,7 @@ class RunningHubAPI:
         if isinstance(image_urls, str):
             image_urls = [image_urls]
 
-        params = {
+        params: dict[str, object] = {
             "imageUrls": image_urls,
             "prompt": prompt,
             "aspectRatio": aspect_ratio,
@@ -527,9 +536,9 @@ class RunningHubAPI:
         }
         return self._submit_task(config.endpoint, params, webhook_url)
 
-    def image_edit(self, model_key: str, image_urls: Union[List[str], str],
-                   mask_url: Optional[str] = None,
-                   prompt: str = "", webhook_url: Optional[str] = None, **kwargs) -> str:
+    def image_edit(self, model_key: str, image_urls: list[str] | str,
+                   mask_url: str | None = None,
+                   prompt: str = "", webhook_url: str | None = None, **kwargs: object) -> str:
         """
         图片编辑（局部重绘等）
 
@@ -539,6 +548,7 @@ class RunningHubAPI:
             mask_url: 蒙版图片 URL（可选）
             prompt: 编辑提示词
             webhook_url: 回调 URL
+            **kwargs: 其他参数
 
         Returns:
             task_id: 任务 ID
@@ -547,7 +557,7 @@ class RunningHubAPI:
         if not config:
             raise ValueError(f"未知的模型: {model_key}")
 
-        params = {
+        params: dict[str, object] = {
             "imageUrls": image_urls if isinstance(image_urls, list) else [image_urls],
             "maskUrl": mask_url,
             "prompt": prompt,
@@ -557,7 +567,7 @@ class RunningHubAPI:
 
     def text_to_video(self, model_key: str, prompt: str,
                      aspect_ratio: str = "16:9", duration: str = "5s",
-                     webhook_url: Optional[str] = None, **kwargs) -> str:
+                     webhook_url: str | None = None, **kwargs: object) -> str:
         """
         文生视频
 
@@ -567,6 +577,7 @@ class RunningHubAPI:
             aspect_ratio: 视频比例
             duration: 视频时长
             webhook_url: 回调 URL
+            **kwargs: 其他参数
 
         Returns:
             task_id: 任务 ID
@@ -575,7 +586,7 @@ class RunningHubAPI:
         if not config:
             raise ValueError(f"未知的模型: {model_key}")
 
-        params = {
+        params: dict[str, object] = {
             "prompt": prompt,
             "aspectRatio": aspect_ratio,
             "duration": duration,
@@ -583,8 +594,8 @@ class RunningHubAPI:
         }
         return self._submit_task(config.endpoint, params, webhook_url)
 
-    def image_to_video(self, model_key: str, image_urls: Union[List[str], str],
-                      prompt: str = "", webhook_url: Optional[str] = None, **kwargs) -> str:
+    def image_to_video(self, model_key: str, image_urls: list[str] | str,
+                      prompt: str = "", webhook_url: str | None = None, **kwargs: object) -> str:
         """
         图生视频
 
@@ -593,6 +604,7 @@ class RunningHubAPI:
             image_urls: 输入图片 URL
             prompt: 提示词（可选）
             webhook_url: 回调 URL
+            **kwargs: 其他参数
 
         Returns:
             task_id: 任务 ID
@@ -601,7 +613,7 @@ class RunningHubAPI:
         if not config:
             raise ValueError(f"未知的模型: {model_key}")
 
-        params = {
+        params: dict[str, object] = {
             "imageUrls": image_urls if isinstance(image_urls, list) else [image_urls],
             "prompt": prompt,
             **kwargs
@@ -614,7 +626,7 @@ class RunningHubAPI:
 
     def generate_image(self, prompt: str, cheap: bool = True,
                       aspect_ratio: str = "1:1", resolution: str = "1k",
-                      webhook_url: Optional[str] = None) -> str:
+                      webhook_url: str | None = None) -> str:
         """
         快捷文生图（自动选择低价或稳定版）
 
@@ -632,7 +644,7 @@ class RunningHubAPI:
         return self.text_to_image(model_key, prompt, aspect_ratio, resolution, webhook_url)
 
     def edit_image(self, image_path_or_url: str, prompt: str = "",
-                  cheap: bool = True, webhook_url: Optional[str] = None) -> str:
+                  cheap: bool = True, webhook_url: str | None = None) -> str:
         """
         快捷图生图
 
@@ -660,14 +672,14 @@ class RunningHubAPI:
     # ============================================================
 
     @classmethod
-    def register_model(cls, model_key: str, config: ModelConfig):
+    def register_model(cls, model_key: str, config: ModelConfig) -> None:
         """注册新模型"""
         cls.MODEL_CONFIGS[model_key] = config
 
     @classmethod
-    def list_models(cls, category: Optional[str] = None) -> List[Dict]:
+    def list_models(cls, category: str | None = None) -> list[dict[str, str]]:
         """列出所有可用模型"""
-        models = []
+        models: list[dict[str, str]] = []
         for key, config in cls.MODEL_CONFIGS.items():
             if category and config.category != category:
                 continue
@@ -681,7 +693,7 @@ class RunningHubAPI:
         return models
 
     @classmethod
-    def get_model_info(cls, model_key: str) -> Optional[ModelConfig]:
+    def get_model_info(cls, model_key: str) -> ModelConfig | None:
         """获取模型信息"""
         return cls.MODEL_CONFIGS.get(model_key)
 
@@ -690,7 +702,7 @@ class RunningHubAPI:
 # 快捷函数（无需创建客户端实例）
 # ============================================================
 
-_default_client: Optional[RunningHubAPI] = None
+_default_client: RunningHubAPI | None = None
 
 
 def get_client() -> RunningHubAPI:
@@ -701,20 +713,23 @@ def get_client() -> RunningHubAPI:
     return _default_client
 
 
-def set_api_key(api_key: str):
+def set_api_key(api_key: str) -> None:
     """设置默认 API Key"""
     global _default_client
     _default_client = RunningHubAPI(api_key)
 
 
-def quick_generate(prompt: str, **kwargs) -> str:
+def quick_generate(prompt: str, cheap: bool = True,
+                   aspect_ratio: str = "1:1", resolution: str = "1k",
+                   webhook_url: str | None = None) -> str:
     """快捷文生图"""
-    return get_client().generate_image(prompt, **kwargs)
+    return get_client().generate_image(prompt, cheap, aspect_ratio, resolution, webhook_url)
 
 
-def quick_edit(image_path_or_url: str, prompt: str = "", **kwargs) -> str:
+def quick_edit(image_path_or_url: str, prompt: str = "",
+               cheap: bool = True, webhook_url: str | None = None) -> str:
     """快捷图生图"""
-    return get_client().edit_image(image_path_or_url, prompt, **kwargs)
+    return get_client().edit_image(image_path_or_url, prompt, cheap, webhook_url)
 
 
 def query_result(task_id: str) -> TaskResult:
